@@ -44,10 +44,26 @@ impl Osm {
         }
         tracing::debug!("geocoding cache miss");
         self.pace().await;
+        // A free-text "Kamppi metro station" search can rank another station's
+        // entrance first. Search for the station name with a railway filter.
+        let (place, city) = text.split_once(',').unwrap_or((text, ""));
+        let lower = place.trim().to_ascii_lowercase();
+        let station = [" metro station", " subway station"]
+            .iter()
+            .find_map(|suffix| lower.strip_suffix(suffix))
+            .filter(|name| !name.is_empty());
+        let search = match station {
+            Some(name) if !city.trim().is_empty() => format!("{name},{}", city),
+            Some(name) => name.to_string(),
+            None => text.to_string(),
+        };
         let mut req = h
             .client
             .get(format!("{}/", h.photon.trim_end_matches('/')))
-            .query(&[("q", text), ("limit", "4"), ("lang", "en")]);
+            .query(&[("q", search.as_str()), ("limit", "4"), ("lang", "en")]);
+        if station.is_some() {
+            req = req.query(&[("include", "osm.railway.station")]);
+        }
         if let Some(p) = near {
             req = req.query(&[("lat", p.latitude), ("lon", p.longitude)])
         }
@@ -208,30 +224,111 @@ impl Osm {
         if let Some(v) = self.poi.get(&key).await {
             return Ok(v);
         }
-        self.pace().await;
-        let q = format!(
-            "[out:json][timeout:18];nwr[\"{k}\"=\"{v}\"](around:{radius},{});out center tags;",
-            p.coords()
-        );
-        let data = fetch(h.client.post(&h.overpass).form(&[("data", q)])).await?;
-        if data.get("remark").is_some() {
-            return Err(Error::ProviderUnavailable);
+        let mut places = match self.photon_pois(h, p, k, v, radius).await {
+            Ok(places) => places,
+            Err(e) if e.fallback() => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        if places.is_empty() {
+            self.pace().await;
+            let q = format!(
+                "[out:json][timeout:18];nwr[\"{k}\"=\"{v}\"](around:{radius},{});out center tags;",
+                p.coords()
+            );
+            let data = fetch(h.client.post(&h.overpass).form(&[("data", q)])).await?;
+            if data.get("remark").is_some() {
+                return Err(Error::ProviderUnavailable);
+            }
+            for e in rows(&data, "/elements")? {
+                let pt = e.get("center").unwrap_or(e);
+                let tags = &e["tags"];
+                if let Some((lat, lon)) = pt["lat"].as_f64().zip(pt["lon"].as_f64()) {
+                    places.push(poi(
+                        p,
+                        lat,
+                        lon,
+                        &tags["name"],
+                        &tags["addr:street"],
+                        &tags["addr:housenumber"],
+                    ));
+                }
+            }
         }
-        let mut places = Vec::new();
-        for e in rows(&data, "/elements")? {
-            let pt = e.get("center").unwrap_or(e);
-            let Some((lat, lon)) = pt["lat"].as_f64().zip(pt["lon"].as_f64()) else {
-                continue;
-            };
-            let tags = &e["tags"];
-            let dist = distance(p.latitude, p.longitude, lat, lon);
-            places.push((dist,compact(json!({"name":tags["name"],"category":category,"latitude":lat,"longitude":lon,"distance_meters":dist,"street":tags["addr:street"],"house_number":tags["addr:housenumber"]}))));
-        }
+        places.retain(|(meters, _)| *meters <= u64::from(radius));
         places.sort_by_key(|x| x.0);
-        let out = json!({"near":p.display_name,"distance_type":"straight-line","places":places.into_iter().take(limit).map(|x|x.1).collect::<Vec<_>>(),"attribution":"© OpenStreetMap contributors"});
+        let out = json!({"near":p.display_name,"category":category,"distance_type":"straight-line","places":places.into_iter().take(limit).map(|x|x.1).collect::<Vec<_>>(),"attribution":"© OpenStreetMap contributors"});
         self.poi.insert(key, out.clone()).await;
         Ok(out)
     }
+    async fn photon_pois(
+        &self,
+        h: &Http,
+        p: &Place,
+        key: &str,
+        value: &str,
+        radius: u32,
+    ) -> Result<Vec<(u64, Value)>> {
+        let dy = f64::from(radius) / 110_500.;
+        let dx = dy / p.latitude.to_radians().cos().max(0.001);
+        let bbox = format!(
+            "{},{},{},{}",
+            (p.longitude - dx).max(-180.),
+            (p.latitude - dy).max(-90.),
+            (p.longitude + dx).min(180.),
+            (p.latitude + dy).min(90.)
+        );
+        self.pace().await;
+        let response = fetch(
+            h.client
+                .get(format!("{}/", h.photon.trim_end_matches('/')))
+                .query(&[
+                    ("include", format!("osm.{key}.{value}")),
+                    ("bbox", bbox),
+                    ("lat", p.latitude.to_string()),
+                    ("lon", p.longitude.to_string()),
+                    ("limit", "15".into()),
+                ]),
+        )
+        .await?;
+        let mut matches = Vec::new();
+        for f in rows(&response, "/features")? {
+            let props = &f["properties"];
+            let coords = &f["geometry"]["coordinates"];
+            if props["osm_key"] != key || props["osm_value"] != value {
+                continue;
+            }
+            if let Some((lat, lon)) = coords[1].as_f64().zip(coords[0].as_f64()) {
+                let item = poi(
+                    p,
+                    lat,
+                    lon,
+                    &props["name"],
+                    &props["street"],
+                    &props["housenumber"],
+                );
+                if item.0 <= u64::from(radius) {
+                    matches.push(item);
+                }
+            }
+        }
+        Ok(matches)
+    }
+}
+fn poi(
+    origin: &Place,
+    lat: f64,
+    lon: f64,
+    name: &Value,
+    street: &Value,
+    house: &Value,
+) -> (u64, Value) {
+    let meters = distance(origin.latitude, origin.longitude, lat, lon);
+    (
+        meters,
+        compact(
+            json!({"name":name,"latitude":lat,"longitude":lon,"distance_meters":meters,"street":street,"house_number":house}),
+        ),
+    )
 }
 fn distance(a: f64, b: f64, c: f64, d: f64) -> u64 {
     let h = ((c - a).to_radians() / 2.).sin().powi(2)

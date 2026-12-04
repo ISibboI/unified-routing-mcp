@@ -253,13 +253,27 @@ async fn motis(h: &Http, p: &Place, task: Task<'_>, at: &str) -> Result<Value> {
         }
     }
 }
+struct LegFields<'a> {
+    mode: &'a str,
+    start: &'a str,
+    end: &'a str,
+    line: &'a Value,
+    scheduled_dep: &'a str,
+    scheduled_arr: &'a str,
+    actual_dep: Option<&'a Value>,
+    actual_arr: Option<&'a Value>,
+    platform: &'a Value,
+    alight: &'a Value,
+    rt: bool,
+    cancel: bool,
+}
 fn itinerary(p: &Place, to: &Place, provider: Provider, legs: &[Value]) -> Result<Value> {
     if legs.is_empty() {
         return Err(Error::NoRoute);
     }
     let mut out = Vec::new();
     for l in legs {
-        let (
+        let LegFields {
             mode,
             start,
             end,
@@ -272,55 +286,67 @@ fn itinerary(p: &Place, to: &Place, provider: Provider, legs: &[Value]) -> Resul
             alight,
             rt,
             cancel,
-        ) = match provider {
-            Provider::Digitransit => (
-                string(l, "/mode")?,
-                string(l, "/from/name")?,
-                string(l, "/to/name")?,
-                &l["route"]["shortName"],
-                string(l, "/start/scheduledTime")?,
-                string(l, "/end/scheduledTime")?,
-                l.pointer("/start/estimated/time"),
-                l.pointer("/end/estimated/time"),
-                &l["from"]["stop"]["platformCode"],
-                &l["to"]["stop"]["platformCode"],
-                l.pointer("/tripOnServiceDate/realTimeTripState/updated")
+        } = match provider {
+            Provider::Digitransit => LegFields {
+                mode: string(l, "/mode")?,
+                start: string(l, "/from/name")?,
+                end: string(l, "/to/name")?,
+                line: &l["route"]["shortName"],
+                scheduled_dep: string(l, "/start/scheduledTime")?,
+                scheduled_arr: string(l, "/end/scheduledTime")?,
+                actual_dep: l.pointer("/start/estimated/time"),
+                actual_arr: l.pointer("/end/estimated/time"),
+                platform: &l["from"]["stop"]["platformCode"],
+                alight: &l["to"]["stop"]["platformCode"],
+                rt: l.pointer("/tripOnServiceDate/realTimeTripState/updated")
                     == Some(&Value::Bool(true)),
-                l.pointer("/tripOnServiceDate/realTimeTripState/canceled")
+                cancel: l.pointer("/tripOnServiceDate/realTimeTripState/canceled")
                     == Some(&Value::Bool(true)),
-            ),
-            Provider::Imtakt => (
-                string(l, "/line/mode")?,
-                string(l, "/origin/name")?,
-                string(l, "/destination/name")?,
-                &l["line"]["name"],
-                string(l, "/plannedDeparture")?,
-                string(l, "/plannedArrival")?,
-                l.get("departure"),
-                l.get("arrival"),
-                &l["platform"],
-                &l["arrivalPlatform"],
-                l["realTime"] == true,
-                l["cancelled"] == true,
-            ),
-            Provider::Transitous => (
-                string(l, "/mode")?,
-                string(l, "/from/name")?,
-                string(l, "/to/name")?,
-                &l["displayName"],
-                string(l, "/scheduledStartTime")?,
-                string(l, "/scheduledEndTime")?,
-                l.get("startTime"),
-                l.get("endTime"),
-                &l["from"]["track"],
-                &l["to"]["track"],
-                l["realTime"] == true,
-                l["cancelled"] == true,
-            ),
+            },
+            Provider::Imtakt => LegFields {
+                mode: string(l, "/line/mode")?,
+                start: string(l, "/origin/name")?,
+                end: string(l, "/destination/name")?,
+                line: &l["line"]["name"],
+                scheduled_dep: string(l, "/plannedDeparture")?,
+                scheduled_arr: string(l, "/plannedArrival")?,
+                actual_dep: l.get("departure"),
+                actual_arr: l.get("arrival"),
+                platform: &l["platform"],
+                alight: &l["arrivalPlatform"],
+                rt: l["realTime"] == true,
+                cancel: l["cancelled"] == true,
+            },
+            Provider::Transitous => LegFields {
+                mode: string(l, "/mode")?,
+                start: string(l, "/from/name")?,
+                end: string(l, "/to/name")?,
+                line: &l["displayName"],
+                scheduled_dep: string(l, "/scheduledStartTime")?,
+                scheduled_arr: string(l, "/scheduledEndTime")?,
+                actual_dep: l.get("startTime"),
+                actual_arr: l.get("endTime"),
+                platform: &l["from"]["track"],
+                alight: &l["to"]["track"],
+                rt: l["realTime"] == true,
+                cancel: l["cancelled"] == true,
+            },
         };
         let departure = actual_dep.and_then(Value::as_str).unwrap_or(scheduled_dep);
         let arrival = actual_arr.and_then(Value::as_str).unwrap_or(scheduled_arr);
-        out.push(compact(json!({"mode":mode.to_lowercase(),"start":start,"end":end,"route":line,"headsign":l["headsign"],"platform":platform,"arrival_platform":alight,"departure_time":departure,"arrival_time":arrival,"duration_seconds":seconds(departure,arrival)?,"distance_meters":l["distance"],"realtime":rt,"scheduled_departure":(scheduled_dep!=departure).then_some(scheduled_dep),"scheduled_arrival":(scheduled_arr!=arrival).then_some(scheduled_arr),"delay_seconds":if rt{Some(seconds(scheduled_dep,departure)?)}else{None},"cancelled":cancel.then_some(true)})));
+        if cancel {
+            return Err(Error::NoRoute);
+        }
+        out.push(compact(json!({
+            "mode":mode.to_lowercase(), "start":start, "end":end,
+            "route":line, "headsign":l["headsign"], "platform":platform, "arrival_platform":alight,
+            "departure_time":departure, "arrival_time":arrival,
+            "duration_seconds":seconds(departure,arrival)?, "distance_meters":l["distance"],
+            "realtime":rt,
+            "scheduled_departure":(scheduled_dep!=departure).then_some(scheduled_dep),
+            "scheduled_arrival":(scheduled_arr!=arrival).then_some(scheduled_arr),
+            "delay_seconds":if rt{Some(seconds(scheduled_dep,departure)?)}else{None}
+        })));
     }
     let dep = string(&out[0], "/departure_time")?;
     let arr = string(out.last().ok_or(Error::NoRoute)?, "/arrival_time")?;

@@ -13,7 +13,7 @@ Use ISO 8601 timestamps with a UTC offset or Z. Omit the time for now. Geocoding
 
 ## Providers
 
-Photon resolves names and ISO country codes. FOSSGIS OSRM serves separate foot, bicycle and car profiles. Overpass supplies POIs. Finnish domestic transit uses Digitransit. German domestic transit uses ImTakt and reports station-to-station times. Other, cross-border and unknown-country trips use Transitous. A national outage, timeout, rate limit, invalid response or empty result can trigger Transitous. Results identify a fallback. Missing credentials and invalid user inputs surface directly. Realtime estimates are included when provided.
+Photon resolves names and ISO country codes. FOSSGIS OSRM serves separate foot, bicycle and car profiles. Nearby search uses a bounded Photon category query, then Overpass when Photon returns no matches or is unavailable. Finnish domestic transit uses Digitransit. German domestic transit uses ImTakt and reports station-to-station times. Other, cross-border and unknown-country trips use Transitous. A national outage, timeout, rate limit, invalid response or empty result can trigger Transitous. Results identify a fallback. Missing credentials and invalid user inputs surface directly. Realtime estimates are included when provided.
 
 Public services receive the requested locations. Use these defaults for light interactive use. For commercial use or higher volumes, configure appropriate endpoints, in particular a licensed MOTIS endpoint for transit. Public Transitous is for open-source noncommercial projects. See [attribution and provider policies](ATTRIBUTION.md).
 
@@ -51,3 +51,5 @@ Merge the example with your existing configuration. The key is needed for Finnis
 Run `cargo fmt --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, and `cargo test --locked`. The ordinary tests use local fixtures and require no subscription or external services.
 
 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Public transport data from [Digitransit](https://digitransit.fi/), [ImTakt](https://imtakt.dev/) and [Transitous and its data sources](https://transitous.org/sources/).
+
+For opt-in end-to-end live checks, set the Digitransit key, run `cargo build --locked` and then `python3 scripts/smoke.py`. This contacts the real providers using public landmarks. CI runs offline provider fixtures instead.

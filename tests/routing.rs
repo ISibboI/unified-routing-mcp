@@ -122,3 +122,115 @@ async fn authentication_error_stays_visible() {
         Error::AuthenticationError
     );
 }
+
+#[tokio::test]
+async fn finnish_departures_preserve_delays_and_cancellations() {
+    let s = MockServer::start().await;
+    let sample = json!({"name":"Asema","platformCode":"3","stoptimesWithoutPatterns":[{"serviceDay":1796335200,"scheduledDeparture":3600,"realtimeDeparture":3660,"realtime":true,"realtimeState":"UPDATED","headsign":"Airport","trip":{"routeShortName":"I"}},{"serviceDay":1796335200,"scheduledDeparture":3700,"realtimeDeparture":3700,"realtime":false,"realtimeState":"CANCELED","headsign":"Centre","trip":{"routeShortName":"P"}}]});
+    Mock::given(method("POST"))
+        .and(wiremock::matchers::header(
+            "digitransit-subscription-key",
+            "fixture",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({"data":{"stopsByRadius":{"edges":[{"node":{"stop":sample}}]}}}),
+            ),
+        )
+        .mount(&s)
+        .await;
+    let v = transit(
+        &test_http(&s),
+        &place("FI"),
+        Task::Departures { limit: 2 },
+        AT,
+    )
+    .await
+    .unwrap();
+    let board = v["departures"].as_array().unwrap();
+    assert_eq!(board[0]["delay_seconds"], 60);
+    assert_eq!(board[0]["platform"], "3");
+    assert_eq!(board[1]["cancelled"], true);
+    assert!(board[1].get("realtime_time").is_none());
+}
+#[tokio::test]
+async fn cross_border_does_not_contact_national_endpoints() {
+    let s = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v6/plan"))
+        .and(wiremock::matchers::query_param("arriveBy", "true"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"itineraries":[]})))
+        .expect(1)
+        .mount(&s)
+        .await;
+    assert_eq!(
+        transit(
+            &test_http(&s),
+            &place("DE"),
+            Task::Route {
+                to: &place("CZ"),
+                arrive: true
+            },
+            AT
+        )
+        .await
+        .unwrap_err(),
+        Error::NoRoute
+    );
+}
+
+#[tokio::test]
+async fn metro_search_and_walking_limit_are_verified_by_backends() {
+    use unified_routing_mcp::osm::Osm;
+    use wiremock::matchers::query_param;
+    let s = MockServer::start().await;
+    let mut h = test_http(&s);
+    h.photon = s.uri();
+    h.osrm = s.uri();
+    let feature = |name: &str, key: &str, value: &str, lat: f64| json!({"properties":{"name":name,"osm_key":key,"osm_value":value,"osm_type":"N","osm_id":123,"city":"Helsinki","countrycode":"FI"},"geometry":{"coordinates":[24.9,lat]}});
+    Mock::given(query_param("q", "kamppi, Helsinki"))
+        .and(query_param("include", "osm.railway.station"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"features":[feature("Kamppi","railway","station",60.1)]})),
+        )
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(query_param("include", "osm.shop.supermarket"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"features":[feature("Nearby shop","shop","supermarket",60.101)]}),
+        ))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(path("/routed-foot/route/v1/driving/24.9,60.1;24.9,60.101"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"code":"Ok","routes":[{"distance":500,"duration":390}]})),
+        )
+        .expect(2)
+        .mount(&s)
+        .await;
+    let osm = Osm::new(60);
+    let p = osm
+        .resolve(&h, "Kamppi metro station, Helsinki")
+        .await
+        .unwrap();
+    let result = osm
+        .walkable(&h, &p, "supermarket", 700, 10, 1)
+        .await
+        .unwrap();
+    assert_eq!(result["places"][0]["walk_seconds"], 390);
+    assert_eq!(result["places"][0]["distance_meters"], 500);
+    let too_far = osm
+        .walkable(&h, &p, "supermarket", 700, 5, 1)
+        .await
+        .unwrap();
+    assert!(too_far["places"].as_array().unwrap().is_empty());
+}
