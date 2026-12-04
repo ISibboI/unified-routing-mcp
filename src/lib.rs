@@ -98,8 +98,8 @@ impl Routing {
         answer(
             async {
                 let (at, arrive) = when(q.departure_time, q.arrival_time)?;
-                let a = self.osm.resolve(&self.http, &q.origin).await?;
-                let b = self.osm.resolve(&self.http, &q.destination).await?;
+                let a = self.osm.route_place(&self.http, &q.origin).await?;
+                let b = self.osm.route_place(&self.http, &q.destination).await?;
                 match q.mode {
                     Mode::Transit => {
                         transit(&self.http, &a, Task::Route { to: &b, arrive }, &at).await

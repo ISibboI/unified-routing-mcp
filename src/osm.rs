@@ -106,6 +106,52 @@ impl Osm {
             .next()
             .ok_or(Error::LocationNotFound)
     }
+    pub async fn route_place(&self, h: &Http, text: &str) -> Result<Place> {
+        let mut place = self.resolve(h, text).await?;
+        if place.kind != "aerodrome" {
+            return Ok(place);
+        }
+        let terminals = self
+            .photon_pois(h, &place, "aeroway", "terminal", 5000)
+            .await?;
+        let mut passenger = terminals.iter().filter(|(_, t)| {
+            let name = t["name"].as_str().unwrap_or("").to_lowercase();
+            ![
+                "cargo",
+                "freight",
+                "business",
+                "vip",
+                "private",
+                "military",
+                "general aviation",
+            ]
+            .iter()
+            .any(|word| name.contains(word))
+        });
+        let Some((_, terminal)) = passenger.next() else {
+            return Err(invalid(
+                "Specify the airport terminal or station to route to.",
+            ));
+        };
+        if passenger.next().is_some() {
+            return Err(invalid(
+                "Several terminals were found. Specify the airport terminal or station.",
+            ));
+        }
+        place.latitude = terminal["latitude"]
+            .as_f64()
+            .ok_or(Error::InvalidProviderResponse)?;
+        place.longitude = terminal["longitude"]
+            .as_f64()
+            .ok_or(Error::InvalidProviderResponse)?;
+        place.display_name = format!(
+            "{} — {}",
+            place.name,
+            terminal["name"].as_str().unwrap_or("Terminal")
+        );
+        place.kind = "terminal".into();
+        Ok(place)
+    }
     pub async fn street(&self, h: &Http, a: &Place, b: &Place, mode: &str) -> Result<Value> {
         let profile = match mode {
             "walk" => "foot",

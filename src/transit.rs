@@ -37,7 +37,10 @@ pub async fn transit(h: &Http, from: &Place, task: Task<'_>, at: &str) -> Result
     value["provider"] = json!(used);
     value["fallback_used"] = json!(used != primary);
     if used != primary {
-        value["original_provider"] = json!(primary)
+        value["original_provider"] = json!(primary);
+        value["provider_note"] = json!(
+            "The national provider could not supply this result. The times and legs shown are from Transitous."
+        );
     }
     if used == Provider::Transitous {
         value["attribution"] =
