@@ -8,6 +8,9 @@ A local Rust MCP server for walking, cycling, driving and public transport. The 
 | `route` | `{"origin":"Kamppi, Helsinki","destination":"Helsinki Airport","mode":"transit","arrival_time":"2026-12-05T14:30:00+02:00"}` |
 | `nearby_places` | `{"location":"Kamppi metro station, Helsinki","category":"supermarket","walk_minutes":10}` |
 | `departures` | `{"location":"Berlin Hauptbahnhof","limit":4}` |
+| `list_avoided_lines` | `{}` |
+| `avoid_line` | `{"line":"OB11","operator":"OnniBus","reason":"Long-distance coach, no space for a pram"}` |
+| `unavoid_line` | `{"number":1}` |
 
 Use ISO 8601 timestamps with a UTC offset or Z. Omit the time for now. Transit routes return up to `alternatives` itineraries (1–5, default 3) per provider query, sorted by arrival, each with its transfers and legs. Transit legs name the line, operator and, where the provider has one, its route ID. Geocoding uses the first match; include the city for ambiguous names and check the resolved endpoints. For nearby searches, ordinary distances are straight-line metres. With a walking limit, the server checks street routes to up to five nearby candidates. Street durations exclude live traffic.
 
@@ -19,7 +22,7 @@ Public services receive the requested locations. Use these defaults for light in
 
 ## Avoid list
 
-Lines the user prefers not to use, such as long-distance coaches that cannot take a pram, go in a TOML avoid list. Routes using one are kept but carry `avoid_warnings` with the reason, so a client can still offer them when nothing better exists. The file is read for every route request, so edits take effect immediately. A missing file is an empty list. An unreadable file or invalid entry is reported in the route's `warnings`.
+Lines the user prefers not to use, such as long-distance coaches that cannot take a pram, go in a TOML avoid list. Agents manage it with `list_avoided_lines`, `avoid_line` and `unavoid_line`, which check entries before saving, keep comments and formatting in the file, and replace it in one step. A file that is not valid TOML is never changed by them. The file can also be edited by hand. Routes using one are kept but carry `avoid_warnings` with the reason, so a client can still offer them when nothing better exists. The file is read for every route request, so edits take effect immediately. A missing file is an empty list. An unreadable file or invalid entry is reported in the route's `warnings`.
 
 ```toml
 [[avoid]]

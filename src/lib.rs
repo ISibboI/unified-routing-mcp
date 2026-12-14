@@ -53,6 +53,26 @@ pub struct Departures {
     time: Option<String>,
     limit: Option<usize>,
 }
+#[derive(Deserialize, JsonSchema)]
+pub struct AvoidLine {
+    /// Line name as shown in route results (the leg's `route`), e.g. "OB11".
+    line: Option<String>,
+    /// Part of the operator name as shown in route results, e.g. "OnniBus". Narrows a line name used in several regions.
+    operator: Option<String>,
+    /// Leg mode as shown in route results, e.g. "bus".
+    mode: Option<String>,
+    /// Only for this provider: "digitransit", "imtakt" or "transitous".
+    provider: Option<core::Provider>,
+    /// Provider route ID as shown in route results (the leg's `route_id`). Matches only that exact route.
+    route_id: Option<String>,
+    /// Why the user avoids this line, in their words, e.g. "Long-distance coach, no space for a pram".
+    reason: String,
+}
+#[derive(Deserialize, JsonSchema)]
+pub struct UnavoidLine {
+    /// The entry's number as returned by list_avoided_lines.
+    number: usize,
+}
 #[derive(Clone)]
 pub struct Routing {
     http: Http,
@@ -176,6 +196,35 @@ impl Routing {
             .await,
         )
     }
+    /// List the transit lines on the user's avoid list, numbered, with the reason for each.
+    #[tool]
+    async fn list_avoided_lines(&self) -> std::result::Result<String, String> {
+        answer(avoid::list())
+    }
+    /// Add a transit line the user wants to avoid, with their reason. Routes using it are still shown but carry avoid_warnings. Take line, operator, mode and route_id from route results; a line name alone may match lines in other regions, so add the operator.
+    #[tool]
+    async fn avoid_line(
+        &self,
+        Parameters(q): Parameters<AvoidLine>,
+    ) -> std::result::Result<String, String> {
+        answer(avoid::add(avoid::Entry {
+            number: 0,
+            line: q.line,
+            operator: q.operator,
+            mode: q.mode,
+            provider: q.provider,
+            route_id: q.route_id,
+            reason: q.reason,
+        }))
+    }
+    /// Remove an entry from the avoid list by its number from list_avoided_lines.
+    #[tool]
+    async fn unavoid_line(
+        &self,
+        Parameters(q): Parameters<UnavoidLine>,
+    ) -> std::result::Result<String, String> {
+        answer(avoid::remove(q.number))
+    }
     /// Upcoming public transport departures near a named place. Optional ISO time with UTC offset.
     #[tool]
     async fn departures(
@@ -199,6 +248,6 @@ impl Routing {
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for Routing {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions("Call route directly with place names. Use returned times, legs and warnings. Transit routes that use a line on the avoid list are marked with avoid_warnings; mention the reason when you suggest one. For a walking-time limit use nearby_places with walk_minutes. Show attribution supplied with results.")
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions("Call route directly with place names. Use returned times, legs and warnings. Transit routes that use a line on the user's avoid list are marked with avoid_warnings; mention the reason when you suggest one. When the user says a line is unsuitable, add it with avoid_line, using values from the route results and their reason. For a walking-time limit use nearby_places with walk_minutes. Show attribution supplied with results.")
     }
 }

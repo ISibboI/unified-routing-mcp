@@ -17,6 +17,7 @@ serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["macros","rt-multi-thread","sync","time"] }
 toml = "1.2.3"
+toml_edit = "0.25.21"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter","json"] }
 

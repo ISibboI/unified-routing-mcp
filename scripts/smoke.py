@@ -38,7 +38,7 @@ def main():
                                "clientInfo": {"name": "live-smoke", "version": "1"}})
         send({"method": "notifications/initialized"})
         tools = request("tools/list", {})["tools"]
-        assert {t["name"] for t in tools} == {"route", "find_place", "departures", "nearby_places"}
+        assert {t["name"] for t in tools} == {"route", "find_place", "departures", "nearby_places", "list_avoided_lines", "avoid_line", "unavoid_line"}
         at = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(timespec="seconds")
         for a, b, provider in [
             ("Helsinki Central Railway Station", "Helsinki Airport", "digitransit"),

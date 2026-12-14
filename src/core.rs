@@ -23,6 +23,8 @@ pub enum Error {
     Timeout,
     #[error("Invalid provider response.")]
     InvalidProviderResponse,
+    #[error("{0}")]
+    AvoidList(String),
 }
 impl Error {
     pub fn fallback(&self) -> bool {
@@ -44,7 +46,7 @@ pub fn timestamp(s: &str) -> Result<DateTime<FixedOffset>> {
         invalid("Supply an ISO timestamp with UTC offset, e.g. 2026-12-05T14:30:00+02:00.")
     })
 }
-#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Provider {
     Digitransit,
