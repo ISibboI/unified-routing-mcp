@@ -1,3 +1,4 @@
+pub mod avoid;
 pub mod core;
 pub mod osm;
 pub mod transit;
@@ -13,7 +14,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use transit::{Task, transit};
+use transit::{IdCache, RouteRequest, Task, id_cache, transit};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct Find {
@@ -35,6 +36,8 @@ pub struct Route {
     mode: Mode,
     departure_time: Option<String>,
     arrival_time: Option<String>,
+    /// Transit only: how many alternative itineraries to look for, 1–5 (default 3).
+    alternatives: Option<usize>,
 }
 #[derive(Deserialize, JsonSchema)]
 pub struct Nearby {
@@ -54,6 +57,7 @@ pub struct Departures {
 pub struct Routing {
     http: Http,
     osm: Arc<Osm>,
+    ids: IdCache,
     tool_router: ToolRouter<Self>,
 }
 fn answer(r: RoutingResult<Value>) -> std::result::Result<String, String> {
@@ -79,6 +83,7 @@ impl Routing {
         Ok(Self {
             http,
             osm: Arc::new(Osm::new(number("CACHE_TTL_SECONDS", 3600)?)),
+            ids: id_cache(number("AVOID_ID_CACHE_SECONDS", 86400)?),
             tool_router: Self::tool_router(),
         })
     }
@@ -92,7 +97,7 @@ impl Routing {
  let near=match q.near{Some(s)=>Some(self.osm.resolve(&self.http,&s).await?),None=>None};
  Ok(json!({"places":self.osm.places(&self.http,&q.query,near.as_ref()).await?,"attribution":"© OpenStreetMap contributors"}))}.await)
     }
-    /// Route between named places by walk, bike, car or transit. Times require an ISO date and UTC offset. Omit for now.
+    /// Route between named places by walk, bike, car or transit. Times require an ISO date and UTC offset. Omit for now. Transit returns several itineraries; those using a line on the user's avoid list carry avoid_warnings with the reason.
     #[tool]
     async fn route(&self, Parameters(q): Parameters<Route>) -> std::result::Result<String, String> {
         answer(
@@ -102,7 +107,19 @@ impl Routing {
                 let b = self.osm.route_place(&self.http, &q.destination).await?;
                 match q.mode {
                     Mode::Transit => {
-                        transit(&self.http, &a, Task::Route { to: &b, arrive }, &at).await
+                        let alternatives = q.alternatives.unwrap_or(3);
+                        if !(1..=5).contains(&alternatives) {
+                            return Err(invalid("Use alternatives 1–5."));
+                        }
+                        let avoid = avoid::load();
+                        let request = RouteRequest {
+                            to: &b,
+                            arrive,
+                            alternatives,
+                            avoid: &avoid,
+                            ids: &self.ids,
+                        };
+                        transit(&self.http, &a, Task::Route(request), &at).await
                     }
                     mode => {
                         self.osm
@@ -182,6 +199,6 @@ impl Routing {
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for Routing {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions("Call route directly with place names. Use returned times, legs and warnings. For a walking-time limit use nearby_places with walk_minutes. Show attribution supplied with results.")
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions("Call route directly with place names. Use returned times, legs and warnings. Transit routes that use a line on the avoid list are marked with avoid_warnings; mention the reason when you suggest one. For a walking-time limit use nearby_places with walk_minutes. Show attribution supplied with results.")
     }
 }

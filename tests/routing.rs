@@ -1,7 +1,8 @@
 use serde_json::json;
 use unified_routing_mcp::{
+    avoid::AvoidList,
     core::*,
-    transit::{Task, transit},
+    transit::{RouteRequest, Task, id_cache, transit},
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -88,22 +89,28 @@ async fn fallback_and_normalization() {
             .mount(&s)
             .await;
         let p = place(country);
+        let (avoid, ids) = (AvoidList::default(), id_cache(60));
         let r = transit(
             &h,
             &p,
-            Task::Route {
+            Task::Route(RouteRequest {
                 to: &p,
                 arrive: false,
-            },
+                alternatives: 3,
+                avoid: &avoid,
+                ids: &ids,
+            }),
             AT,
         )
         .await
         .unwrap();
         assert_eq!(r["fallback_used"], country != "FR");
         assert_eq!(r["provider"], "transitous");
-        assert_eq!(r["duration_seconds"], 900);
-        assert_eq!(r["legs"][0]["delay_seconds"], 120);
-        assert_eq!(r["legs"][0]["platform"], "2");
+        let it = &r["itineraries"][0];
+        assert_eq!(it["duration_seconds"], 900);
+        assert_eq!(it["transfers"], 0);
+        assert_eq!(it["legs"][0]["delay_seconds"], 120);
+        assert_eq!(it["legs"][0]["platform"], "2");
     }
 }
 #[tokio::test]
@@ -168,14 +175,18 @@ async fn cross_border_does_not_contact_national_endpoints() {
         .expect(1)
         .mount(&s)
         .await;
+    let (avoid, ids) = (AvoidList::default(), id_cache(60));
     assert_eq!(
         transit(
             &test_http(&s),
             &place("DE"),
-            Task::Route {
+            Task::Route(RouteRequest {
                 to: &place("CZ"),
-                arrive: true
-            },
+                arrive: true,
+                alternatives: 3,
+                avoid: &avoid,
+                ids: &ids,
+            }),
             AT
         )
         .await

@@ -47,7 +47,7 @@ def main():
             ("Berlin Hbf", "Prague Main Station", "transitous"),
         ]:
             route = call("route", origin=a, destination=b, mode="transit", departure_time=at)
-            assert route["provider"] == provider and route["legs"], route
+            assert route["provider"] == provider and route["itineraries"][0]["legs"], route
             print(f"PASS {a} → {b} ({provider})", flush=True)
         for mode in ["walk", "bike", "car"]:
             r = call("route", origin="Kamppi, Helsinki", destination="Helsinki Central Railway Station", mode=mode)

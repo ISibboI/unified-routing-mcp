@@ -1,6 +1,6 @@
 use chrono::{DateTime, FixedOffset};
 use reqwest::{Client, RequestBuilder};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{env, time::Duration};
 
@@ -44,7 +44,7 @@ pub fn timestamp(s: &str) -> Result<DateTime<FixedOffset>> {
         invalid("Supply an ISO timestamp with UTC offset, e.g. 2026-12-05T14:30:00+02:00.")
     })
 }
-#[derive(Clone, Copy, PartialEq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Provider {
     Digitransit,
